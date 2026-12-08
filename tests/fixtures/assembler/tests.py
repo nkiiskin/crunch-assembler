@@ -477,6 +477,33 @@ class AssemblerTests(unittest.TestCase):
         self.assertEqual(data, gnu.read_bytes()[reference[4]:reference[4] + reference[5]])
         self.assertEqual(data, b"\x01\x02\x03\x04axybxy")
 
+    def test_irpc_quoted_lists_match_gnu(self):
+        source = (
+            '.data\n.irpc ch,"a b,c#;\'"\n.ascii "\\ch"\n.endr\n'
+            '.irpc ch,""\n.byte 99\n.endr\n'
+            '.irpc outer,"a b"\n.irpc inner,"xy"\n'
+            '.ascii "\\outer\\inner"\n.endr\n.endr\n'
+            '.irpc ch,"' + 'a' * 256 + '"\n.byte 1\n.endr\n'
+            r'.irpc ch,"a\n\\\"b"' + '\n.byte 2\n.endr\n'
+        )
+        ours = self.assemble(source, "irpc-quoted-ours")
+        gnu = self.assemble(source, "irpc-quoted-gnu", "as")
+        native, reference = named_section(ours, ".data"), named_section(gnu, ".data")
+        data = ours.read_bytes()[native[4]:native[4] + native[5]]
+        self.assertEqual(data, gnu.read_bytes()[reference[4]:reference[4] + reference[5]])
+        self.assertEqual(data, b"a b,c#;'axay x ybxby" + bytes([1]) * 256 + bytes([2]) * 8)
+
+        for value, message in (
+            ('"unterminated', "invalid quoted macro argument"),
+            ('"ab"tail', "invalid quoted macro argument"),
+            ('"ab",junk', "unsupported or excessive .irpc character list"),
+            ('"' + 'a' * 257 + '"', "unsupported or excessive .irpc character list"),
+        ):
+            with self.subTest(value=value[:30]):
+                self.assertIn(message, self.diagnostic(f".irpc ch,{value}\n.byte 1\n.endr\n"))
+        self.assertIn("unquoted macro substitution containing # is unsupported",
+                      self.diagnostic('.irpc ch,"#"\n.byte \\ch\n.endr\n'))
+
     def test_macro_counter_matches_gnu(self):
         source = (
             ".macro inner\n.byte \\@\n.endm\n"
@@ -566,6 +593,81 @@ class AssemblerTests(unittest.TestCase):
                 source = f".macro emit value\n.byte 42\n.endm\nemit {argument}\n"
                 self.diagnostic(source)
 
+    def test_macro_unterminated_strings_fail_before_and_after_substitution(self):
+        body = r'.ascii "\v\"' + "\n"
+        cases = (
+            ('.irpc v,"\\\\"\n' + body + '.endr\n',
+             "unterminated string in macro or repetition body"),
+            ('.irp v,"\\\\"\n' + body + '.endr\n',
+             "unterminated string in macro or repetition body"),
+            ('.macro m v\n' + body + '.endm\nm "\\\\"\n',
+             "unterminated string in macro or repetition body"),
+            ('.macro m v\n.ifc \\v,x\n.byte 1\n.else\n.byte 2\n.endif\n'
+             '.endm\nm "a\\"b"\n',
+             "unterminated string after macro or repetition substitution"),
+        )
+        for source, message in cases:
+            with self.subTest(source=source):
+                gnu = subprocess.run(
+                    ["as", "-o", str(self.path / "invalid-macro-string.o")],
+                    input=source, capture_output=True, text=True
+                )
+                self.assertNotEqual(gnu.returncode, 0)
+                diagnostic = self.diagnostic(source)
+                self.assertIn(message, diagnostic)
+                self.assertIn("<stdin>:2: error:", diagnostic)
+                self.assertIn("note: expanded from here", diagnostic)
+
+        source = (
+            '.macro m v\n.ascii "\\v" # unmatched quote "\n.endm\n'
+            '.data\nm "a\\"b"\n'
+            + r'.irpc v,"\""' + "\n"
+            + r'.ascii "\\v"' + "\n.endr\n"
+        )
+        ours = self.assemble(source, "macro-string-comment-ours")
+        gnu = self.assemble(source, "macro-string-comment-gnu", "as")
+        native, reference = named_section(ours, ".data"), named_section(gnu, ".data")
+        data = ours.read_bytes()[native[4]:native[4] + native[5]]
+        self.assertEqual(data, gnu.read_bytes()[reference[4]:reference[4] + reference[5]])
+        self.assertEqual(data, b'a"b\\"')
+
+    def test_macro_and_repetition_comments_match_gnu(self):
+        source = "\n".join((
+            ".macro emit value",
+            r'.ascii "#\value" # \value "',
+            r'.ascii "a\"#\value" # \value',
+            r".byte 1 # \value",
+            r"# \value",
+            ".endm",
+            ".data",
+            'emit "#"',
+            '.irp value,"#"',
+            r'.ascii "\value" # \value',
+            ".endr",
+            '.irpc ch,"#"',
+            r'.ascii "\ch" # \ch',
+            '.irp value,"#"',
+            r".byte 2 # \ch \value",
+            ".endr",
+            ".endr",
+            "",
+        ))
+        ours = self.assemble(source, "macro-comments-ours")
+        gnu = self.assemble(source, "macro-comments-gnu", "as")
+        native, reference = named_section(ours, ".data"), named_section(gnu, ".data")
+        data = ours.read_bytes()[native[4]:native[4] + native[5]]
+        self.assertEqual(data, gnu.read_bytes()[reference[4]:reference[4] + reference[5]])
+        self.assertEqual(data, b'##a"##\x01##\x02')
+
+        source = '.irpc v,"\\\\"\n.ascii "\\v" # "\n.endr\n'
+        gnu = subprocess.run(
+            ["as", "-o", str(self.path / "invalid-comment-string.o")],
+            input=source, capture_output=True, text=True
+        )
+        self.assertNotEqual(gnu.returncode, 0)
+        self.assertIn("unterminated string after macro or repetition substitution",
+                      self.diagnostic(source))
+
     def test_macro_unknown_substitutions_preserved(self):
         for token in (r"\missing", r"\1"):
             with self.subTest(token=token):
@@ -599,7 +701,6 @@ class AssemblerTests(unittest.TestCase):
             (duplicate, "macro already defined"),
             (f".macro m {parameters}\n.endm\n", "too many macro parameters"),
             (f".macro m a=0\n.byte \\a\n.endm\nm {arguments}\n", "too many macro arguments"),
-            ('.irpc ch,"ab"\n.byte 1\n.endr\n', "unsupported .irpc character list"),
             (".irpc ch,a b\n.byte 1\n.endr\n", "unsupported .irpc character list"),
             (".irpc ch,a,b\n.byte 1\n.endr\n", "unsupported or excessive .irpc character list"),
             (f".irpc ch,{'a' * 257}\n.byte 1\n.endr\n", "unsupported or excessive .irpc character list"),

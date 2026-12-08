@@ -45,15 +45,19 @@ file and line; nesting is limited to 64 levels.
 
 Alternate macro mode (`.altmacro`) is rejected. `.exitm` is supported inside macros
 and repetition blocks, but is rejected outside them. `.irpc` supports
-unquoted, whitespace-free character lists of at most 256 characters;
-quoted lists, embedded whitespace and comma-separated lists are rejected.
+unquoted, whitespace-free lists and double-quoted lists of at most 256
+bytes. Quoted lists may contain whitespace and commas; their contents are
+iterated as raw bytes, without decoding escapes. Extra operands and malformed
+quotes are rejected.
 Macro parameters may be marked `:req`; missing or empty required arguments
 are rejected. Double-quoted arguments and defaults are supported, including
 commas and escaped characters; `.irp` values use the same quoting rules.
 Unquoted whitespace and single-quoted macro arguments or `.irp` values,
 defaults on required parameters, and other parameter qualifiers such as
 `:vararg` are not supported. Substitution of a value containing `#` outside
-a quoted string is also rejected.
+a quoted string is also rejected. Unterminated double-quoted strings in
+expanded macro and repetition bodies are rejected both before and after
+substitution. Parameters in `#` comments are not expanded.
 `.if` and `.rept` can use previously defined absolute `.equ` and `.set`
 constants, including active macro and repetition expansions. Unresolved
 forward aliases are not available during preprocessing. Absolute `.equ` and

@@ -2000,9 +2000,22 @@ static char *macro_argument_equals(char *text){
  }
  return NULL;
 }
+static int macro_unterminated_string(const char *text){
+ int quote=0,escape=0;
+ for(;*text;text++){
+  if(escape){escape=0;continue;}
+  if(quote&&*text=='\\'){escape=1;continue;}
+  if(quote){if(*text==quote)quote=0;continue;}
+  if(*text=='#')break;
+  if(*text=='"'||*text=='\'')quote=*text;
+ }
+ return quote=='"';
+}
 static char *macro_substitute(const char *src,Macro *m,char **args,size_t na,unsigned long uid){
+ if(macro_unterminated_string(src)){err("unterminated string in macro or repetition body");return NULL;}
  size_t cap=strlen(src)+128,used=0;char *out=malloc(cap);if(!out)return NULL;int quote=0,escaped=0;
  for(size_t i=0;src[i];){const char *rep=NULL;char num[40];size_t consumed=0;
+  if(!quote&&src[i]=='#')break;
   if(quote&&src[i]=='\\')escaped=!escaped;
   else {
    if(!escaped&&((!quote&&(src[i]=='"'||src[i]=='\''))||src[i]==quote))quote=quote?0:src[i];
@@ -2020,7 +2033,9 @@ static char *macro_substitute(const char *src,Macro *m,char **args,size_t na,uns
   if(!quote&&strchr(rep,'#')){err("unquoted macro substitution containing # is unsupported");free(out);return NULL;}
   size_t z=strlen(rep);while(used+z+1>cap){cap*=2;char*q=realloc(out,cap);if(!q){free(out);return NULL;}out=q;}memcpy(out+used,rep,z);used+=z;i+=consumed;escaped=0;
  }
- out[used]=0;return out;
+ out[used]=0;
+ if(macro_unterminated_string(out)){err("unterminated string after macro or repetition substitution");free(out);return NULL;}
+ return out;
 }
 static char *replace_macro_local(const char *src,char **names,size_t nn,unsigned long uid){
  size_t cap=strlen(src)+128,used=0;char *out=malloc(cap);if(!out)return NULL;
@@ -2434,9 +2449,12 @@ static int process_macro_range(SourceLine **srcp,size_t *count,SourceLine **out,
     char *parts[256];int np=split_operands(bodyarg,parts,256);if(np<2){err(".irp/.irpc expects a parameter and values");free(tmp);return 0;}param=strdup(trim(parts[0]));
     if(!param){free(tmp);return 0;}
     if(irpc){
-     const char *q=parts[1];
-     if(np!=2||strlen(q)>256){err("unsupported or excessive .irpc character list");free(param);free(tmp);return 0;}
-     for(const char *p=q;*p;p++)if(isspace((unsigned char)*p)||*p=='"'||*p=='\''||*p=='\\'){err("unsupported .irpc character list");free(param);free(tmp);return 0;}
+     if(np!=2){err("unsupported or excessive .irpc character list");free(param);free(tmp);return 0;}
+     int quoted=*parts[1]=='"';
+     const char *q=quoted?macro_argument(parts[1]):parts[1];
+     if(!q){free(param);free(tmp);return 0;}
+     if(strlen(q)>256){err("unsupported or excessive .irpc character list");free(param);free(tmp);return 0;}
+     if(!quoted)for(const char *p=q;*p;p++)if(isspace((unsigned char)*p)||*p=='"'||*p=='\''||*p=='\\'){err("unsupported .irpc character list");free(param);free(tmp);return 0;}
      while(*q){one[nv*2]=*q++;one[nv*2+1]=0;vals[nv]=&one[nv*2];nv++;}
     }
     else for(int k=1;k<np;k++){
@@ -2458,8 +2476,10 @@ static int process_macro_range(SourceLine **srcp,size_t *count,SourceLine **out,
      unsigned include_depth=origin->include_depth>repeat_location->include_depth?
                             origin->include_depth:repeat_location->include_depth;
      const SourceLocationNode *expanded_location=source_location(origin->filename,origin->line,repeat_location,include_depth);
+     if(!expanded_location){repetition_ok=0;break;}
+     current_location=expanded_location;
      if(rept)line=strdup(src[j].text);else line=macro_substitute(src[j].text,&fake,&vals[k],1,repeat_uid);
-     if(!expanded_location||!line||!append_line(&expanded,&en,&ec,line,expanded_location)){free(line);repetition_ok=0;break;}free(line);
+     if(!line||!append_line(&expanded,&en,&ec,line,expanded_location)){free(line);repetition_ok=0;break;}free(line);
     }
     int result=repetition_ok?process_macro_range(&expanded,&en,out,nout,cap,depth+1,1):0;
     if(!result)repetition_ok=0;
