@@ -170,6 +170,26 @@ class AssemblerTests(unittest.TestCase):
         self.assertEqual(named_section(ours, ".note.gnu.property")[1],
                          named_section(gnu, ".note.gnu.property")[1])
 
+    def test_retained_section_survives_gnu_partial_link_and_gc(self):
+        source = ('.section .kept,"aR",@progbits\n.ascii "keep"\n'
+                  '.section .discarded,"a",@progbits\n.ascii "drop"\n')
+        for assembler in (ASSEMBLER, "as"):
+            obj = self.assemble(source, f"retain-{pathlib.Path(assembler).name}", assembler)
+            self.assertEqual(obj.read_bytes()[7], 3)
+            for partial_link in (False, True):
+                link_input = obj
+                if partial_link:
+                    link_input = self.path / "retained-partial.o"
+                    command("ld", "-r", "-o", link_input, obj)
+                shared = self.path / "retained.so"
+                command("ld", "-shared", "--gc-sections", "-o", shared, link_input)
+                header = named_section(shared, ".kept")
+                self.assertEqual(shared.read_bytes()[header[4]:header[4] + header[5]], b"keep")
+                with self.assertRaises(AssertionError):
+                    named_section(shared, ".discarded")
+        plain = self.assemble('.section .plain,"a",@progbits\n.byte 1\n', "plain-osabi")
+        self.assertEqual(plain.read_bytes()[7], 0)
+
     def test_movups_register_and_memory_encodings(self):
         source = (".text\nmovups %xmm0, %xmm15\nmovups %xmm14, %xmm1\n"
                   "movups -32(%r12,%r9,4), %xmm14\n"

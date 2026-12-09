@@ -271,6 +271,11 @@ static void write_relocatable(const char *path) {
     memcpy(eh.e_ident, ELFMAG, SELFMAG);
     eh.e_ident[EI_CLASS] = ELFCLASS64; eh.e_ident[EI_DATA] = ELFDATA2LSB;
     eh.e_ident[EI_VERSION] = EV_CURRENT; eh.e_type = ET_REL; eh.e_machine = EM_X86_64;
+    for (int i = 1; i < nsections; i++)
+        if (sections[i].header.sh_flags & SHF_GNU_RETAIN) {
+            eh.e_ident[EI_OSABI] = ELFOSABI_GNU;
+            break;
+        }
     eh.e_version = EV_CURRENT; eh.e_ehsize = sizeof eh; eh.e_shentsize = sizeof(Elf64_Shdr);
     eh.e_shnum = (uint16_t)nsections; eh.e_shstrndx = (uint16_t)shstrtab;
     buf_add(&file, &eh, sizeof eh);

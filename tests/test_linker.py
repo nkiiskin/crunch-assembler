@@ -46,6 +46,28 @@ class LinkerTests(unittest.TestCase):
         self.command(LD, "-nostdlib", "-o", executable, partial)
         self.assertEqual(self.command(executable, check=False).returncode, 42)
 
+    def test_relocatable_retained_sections_survive_gnu_gc(self):
+        source = ('.section .kept,"aR",@progbits\n.ascii "keep"\n'
+                  '.section .discarded,"a",@progbits\n.ascii "drop"\n')
+        crunch_obj = self.assemble("retained", source)
+        gnu_source = self.path / "gnu.s"
+        gnu_obj = self.path / "gnu.o"
+        gnu_source.write_text(source)
+        self.command("as", "-o", gnu_obj, gnu_source)
+        plain = self.assemble("plain", '.section .plain,"a",@progbits\n.byte 1\n')
+        partial = self.path / "partial.o"
+        shared = self.path / "shared.so"
+        self.command(LD, "-r", "-o", partial, plain)
+        self.assertEqual(partial.read_bytes()[7], 0)
+        for obj in (crunch_obj, gnu_obj):
+            with self.subTest(obj=obj):
+                self.command(LD, "-r", "-o", partial, plain, obj)
+                self.assertEqual(partial.read_bytes()[7], 3)
+                self.command("ld", "-shared", "--gc-sections", "-o", shared, partial)
+                sections = self.command("readelf", "-SW", shared).stdout
+                self.assertIn(".kept ", sections)
+                self.assertNotIn(".discarded ", sections)
+
     def test_shared_library_with_system_loader(self):
         obj = self.assemble("shared", ".text\n.globl answer\n.type answer,@function\n"
                             "answer:\nmov $42,%eax\nret\n")

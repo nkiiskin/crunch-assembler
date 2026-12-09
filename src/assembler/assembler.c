@@ -2765,6 +2765,7 @@ static int assemble_files(const char *const *inputs, size_t ninputs,
  for(size_t i=0;i<nfile_symbols;i++){size_t z=strlen(file_symbols[i])+1;memcpy(str+file_offset,file_symbols[i],z);file_offset+=z;}
  for(size_t i=0;i<ns;i++)memcpy(str+syms[i]->name_offset,syms[i]->name,strlen(syms[i]->name)+1);
  Elf64_Ehdr eh={0};memcpy(eh.e_ident,ELFMAG,SELFMAG);eh.e_ident[EI_CLASS]=ELFCLASS64;eh.e_ident[EI_DATA]=ELFDATA2LSB;eh.e_ident[EI_VERSION]=EV_CURRENT;eh.e_ident[EI_OSABI]=ELFOSABI_SYSV;eh.e_type=ET_REL;eh.e_machine=EM_X86_64;eh.e_version=EV_CURRENT;eh.e_ehsize=sizeof eh;eh.e_shentsize=sizeof(Elf64_Shdr);eh.e_shnum=(uint16_t)shnum;eh.e_shstrndx=(uint16_t)shstr_idx;
+ for(size_t sec=1;sec<=target_count;sec++)if(section_flags((int)sec)&SHF_GNU_RETAIN){eh.e_ident[EI_OSABI]=ELFOSABI_GNU;break;}
  if(begin_object_output(object,output)){
   for(size_t sec=1;sec<=target_count;sec++)free(rel_arrays[sec]);
   free(str);free(rel_arrays);free(rel_used);free(rel_count);free(target_names);free(rela_names);free(sh);free(es);free(order);return 2;
